@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:smp}",
+            "name": "Debug Simple Music Player",
+            "target": "simple-music-player",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug Simple Music Player"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:smp}",
+            "name": "Release Simple Music Player",
+            "target": "simple-music-player",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release Simple Music Player"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:smp}",
+            "name": "Debug simple-music-player",
+            "target": "simple-music-player",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug simple-music-player"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:smp}",
+            "name": "Release simple-music-player",
+            "target": "simple-music-player",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release simple-music-player"
+        }
+    ]
+}
