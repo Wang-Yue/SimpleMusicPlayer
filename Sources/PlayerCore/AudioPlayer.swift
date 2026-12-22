@@ -52,17 +52,12 @@ public actor AudioPlayer {
     var isComplete: Bool = false
   }
 
-  private var tracks: [AudioTrack] = []
-  private var queue: [Int] = []
-  private var plan: [Int] = []
-  private var planCursor = 0
+  private var playlist = PlaybackPlan()
   private var segments: [DecodedSegment] = []
   private var nextSegmentID: UInt64 = 0
 
   private var currentIndex: Int?
   private var currentPosition: TimeInterval = 0
-  private var shuffleEnabled = false
-  private var repeatEnabled = false
   private var isPlaying = false
   private var isPaused = false
   private var isStopping = false
@@ -175,20 +170,19 @@ public actor AudioPlayer {
     let generation = advancePlaybackGeneration()
     await stopPlayback(clearError: true, generation: generation)
     guard playbackGeneration == generation else { return }
-    tracks = newTracks
-    queue.removeAll(keepingCapacity: true)
+    playlist.replace(with: newTracks)
     notifyObservers()
   }
 
   public func appendToLibrary(_ newTracks: [AudioTrack]) {
-    tracks.append(contentsOf: newTracks)
+    playlist.append(newTracks)
     notifyObservers()
   }
 
   public func play(index: Int? = nil) async throws {
-    guard !tracks.isEmpty else { return }
+    guard !playlist.isEmpty else { return }
     let selected = index ?? currentIndex ?? 0
-    guard tracks.indices.contains(selected) else {
+    guard playlist.contains(selected) else {
       throw AudioPlayerError.invalidTrackIndex(selected)
     }
     try await beginPlayback(index: selected, offset: 0)
@@ -208,57 +202,38 @@ public actor AudioPlayer {
   }
 
   public func next() async throws {
-    guard !tracks.isEmpty else { return }
-    let nextIndex: Int
-    if let queued = queue.first {
-      queue.removeFirst()
-      nextIndex = queued
-    } else if let currentIndex {
-      nextIndex = (currentIndex + 1) % tracks.count
-    } else {
-      nextIndex = 0
-    }
+    guard let nextIndex = playlist.nextManualIndex(after: currentIndex) else { return }
     try await beginPlayback(index: nextIndex, offset: 0)
   }
 
   public func previous() async throws {
-    guard !tracks.isEmpty else { return }
-    let previousIndex: Int
-    if let currentIndex {
-      previousIndex = currentIndex == 0 ? tracks.count - 1 : currentIndex - 1
-    } else {
-      previousIndex = 0
-    }
+    guard let previousIndex = playlist.previousManualIndex(before: currentIndex) else { return }
     try await beginPlayback(index: previousIndex, offset: 0)
   }
 
   public func seek(to position: TimeInterval) async throws {
     guard let currentIndex else { return }
-    let target = min(max(position, 0), max(tracks[currentIndex].duration - 0.05, 0))
+    let target = min(max(position, 0), max(playlist.tracks[currentIndex].duration - 0.05, 0))
     try await beginPlayback(index: currentIndex, offset: target)
   }
 
   public func enqueue(index: Int) throws {
-    guard tracks.indices.contains(index) else {
-      throw AudioPlayerError.invalidTrackIndex(index)
-    }
-    queue.append(index)
+    try playlist.enqueue(index)
     notifyObservers()
   }
 
   public func removeQueued(at index: Int) {
-    guard queue.indices.contains(index) else { return }
-    queue.remove(at: index)
+    playlist.removeQueued(at: index)
     notifyObservers()
   }
 
   public func toggleShuffle() {
-    shuffleEnabled.toggle()
+    playlist.shuffleEnabled.toggle()
     notifyObservers()
   }
 
   public func toggleRepeat() {
-    repeatEnabled.toggle()
+    playlist.repeatEnabled.toggle()
     notifyObservers()
   }
 
@@ -273,14 +248,14 @@ public actor AudioPlayer {
 
   private func buildSnapshot() -> PlayerSnapshot {
     PlayerSnapshot(
-      tracks: tracks,
-      queuedTracks: queue.compactMap { tracks.indices.contains($0) ? tracks[$0] : nil },
+      tracks: playlist.tracks,
+      queuedTracks: playlist.queuedTracks,
       currentIndex: currentIndex,
       isPlaying: isPlaying,
       isPaused: isPaused,
       position: currentPosition,
-      shuffleEnabled: shuffleEnabled,
-      repeatEnabled: repeatEnabled,
+      shuffleEnabled: playlist.shuffleEnabled,
+      repeatEnabled: playlist.repeatEnabled,
       outputDevice: output?.info.deviceName ?? selectedOutputDevice?.name,
       error: lastError
     )
@@ -301,18 +276,14 @@ public actor AudioPlayer {
     guard playbackGeneration == generation else { return }
     isStopping = false
 
-    let remainingIndices = Array(tracks.indices.dropFirst(index + 1))
-    plan = (shuffleEnabled && !remainingIndices.isEmpty)
-      ? [index] + remainingIndices.shuffled()
-      : [index] + remainingIndices
-    planCursor = 0
+    playlist.start(from: index)
     segments.removeAll(keepingCapacity: true)
     currentIndex = index
     currentPosition = offset
     decoderFinished = false
     lastError = nil
 
-    let track = tracks[index]
+    let track = playlist.tracks[index]
     guard track.channels > 0,
       track.channelLabels.count == track.channels,
       track.sampleRate.isFinite,
@@ -468,25 +439,11 @@ public actor AudioPlayer {
     ringWriteFrame: Int,
     generation: UInt64
   ) -> (UInt64, AudioTrack)? {
-    guard generation == playbackGeneration, !isStopping else { return nil }
-    let nextIndex: Int
-    if segments.isEmpty, planCursor < plan.count {
-      nextIndex = plan[planCursor]
-      planCursor += 1
-    } else if !queue.isEmpty {
-      nextIndex = queue.removeFirst()
-    } else if planCursor < plan.count {
-      nextIndex = plan[planCursor]
-      planCursor += 1
-    } else if repeatEnabled, !tracks.isEmpty {
-      plan = shuffleEnabled ? Array(tracks.indices).shuffled() : Array(tracks.indices)
-      planCursor = min(1, plan.count)
-      nextIndex = plan[0]
-    } else {
-      return nil
-    }
+    guard generation == playbackGeneration, !isStopping,
+      let nextIndex = playlist.nextDecodeIndex(isFirstSegment: segments.isEmpty)
+    else { return nil }
 
-    let track = tracks[nextIndex]
+    let track = playlist.tracks[nextIndex]
     guard track.channels > 0, track.channelLabels.count == track.channels else {
       decoderFailed(
         "The audio channel layout is invalid: \(track.url.lastPathComponent).",
@@ -610,7 +567,7 @@ public actor AudioPlayer {
     }
 
     let active = segments[0]
-    let track = tracks[active.trackIndex]
+    let track = playlist.tracks[active.trackIndex]
     let framesIntoSegment = max(playedFrames - active.startRingFrame, 0)
     currentIndex = active.trackIndex
     currentPosition = min(
@@ -644,8 +601,7 @@ public actor AudioPlayer {
     output = nil
     ring?.reset()
     ring = nil
-    plan.removeAll(keepingCapacity: true)
-    planCursor = 0
+    playlist.resetPlan()
     segments.removeAll(keepingCapacity: true)
     currentIndex = nil
     currentPosition = 0
