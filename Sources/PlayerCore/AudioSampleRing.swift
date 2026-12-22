@@ -2,7 +2,7 @@ import Synchronization
 
 private final class AudioSampleBlock: Sendable {
   static let size = 256
-  let samples: InlineArray<256, Atomic<UInt64>>
+  let samples: InlineArray<256, Atomic<UInt32>>
 
   init() {
     samples = InlineArray { _ in Atomic(0) }
@@ -53,7 +53,7 @@ final class AudioSampleRing: Sendable {
 
   @inline(__always)
   func writeFrames(
-    _ samples: borrowing Span<Double>,
+    _ samples: borrowing Span<Float>,
     sampleCount: Int,
     startingAtSample sampleOffset: Int
   ) -> Int {
@@ -96,17 +96,17 @@ final class AudioSampleRing: Sendable {
 
   @inline(__always)
   func writeFrames(
-    _ samples: borrowing [Double],
+    _ samples: borrowing [Float],
     startingAtSample sampleOffset: Int
   ) -> Int {
     writeFrames(samples.span, sampleCount: samples.count, startingAtSample: sampleOffset)
   }
 
   @inline(__always)
-  func sample(frameOffset: Int, channel: Int, startingAt read: Int) -> Double {
+  func sample(frameOffset: Int, channel: Int, startingAt read: Int) -> Float {
     precondition(channel >= 0 && channel < channels)
     return withBlocks { blocks in
-      Double(bitPattern: load(frame: read &+ frameOffset, channel: channel, in: blocks))
+      Float(bitPattern: load(frame: read &+ frameOffset, channel: channel, in: blocks))
     }
   }
 
@@ -117,7 +117,7 @@ final class AudioSampleRing: Sendable {
     startingAt read: Int,
     outputChannels: Int,
     firstOutputChannel: Int,
-    into output: inout MutableSpan<Double>
+    into output: inout MutableSpan<Float>
   ) {
     guard outputChannels > 0 else { return }
     let frames = min(frameCount, output.count / outputChannels)
@@ -128,7 +128,7 @@ final class AudioSampleRing: Sendable {
           let sourceChannel = firstOutputChannel + lane
           let sampleIndex = frame * outputChannels + lane
           output[sampleIndex] = frame < available && sourceChannel < channels
-            ? Double(
+            ? Float(
               bitPattern: load(
                 frame: read &+ frame,
                 channel: sourceChannel,
@@ -161,7 +161,7 @@ final class AudioSampleRing: Sendable {
 
   @inline(__always)
   private func store(
-    _ value: UInt64,
+    _ value: UInt32,
     frame: Int,
     channel: Int,
     in blocks: Span<AudioSampleBlock>
@@ -171,7 +171,7 @@ final class AudioSampleRing: Sendable {
   }
 
   @inline(__always)
-  private func load(frame: Int, channel: Int, in blocks: Span<AudioSampleBlock>) -> UInt64 {
+  private func load(frame: Int, channel: Int, in blocks: Span<AudioSampleBlock>) -> UInt32 {
     let index = cell(frame: frame, channel: channel)
     return blocks[index >> 8].samples[index & 255].load(ordering: .relaxed)
   }

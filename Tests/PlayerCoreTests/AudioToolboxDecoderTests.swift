@@ -18,7 +18,7 @@ import Testing
       channels: metadata.channels,
       channelLabels: metadata.channelLabels
     )
-    var samples: [Double] = []
+    var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0) { chunk, sampleCount in
       samples.append(contentsOf: copySamples(chunk, count: sampleCount))
     }
@@ -46,7 +46,7 @@ import Testing
       channels: metadata.channels,
       channelLabels: metadata.channelLabels
     )
-    var samples: [Double] = []
+    var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0.002) { chunk, sampleCount in
       samples.append(contentsOf: copySamples(chunk, count: sampleCount))
     }
@@ -71,7 +71,7 @@ import Testing
       channels: metadata.channels,
       channelLabels: metadata.channelLabels
     )
-    var samples: [Double] = []
+    var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0) { chunk, sampleCount in
       samples.append(contentsOf: copySamples(chunk, count: sampleCount))
     }
@@ -99,7 +99,7 @@ import Testing
       channels: metadata.channels,
       channelLabels: metadata.channelLabels
     )
-    var samples: [Double] = []
+    var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0.002) { chunk, sampleCount in
       samples.append(contentsOf: copySamples(chunk, count: sampleCount))
     }
@@ -245,9 +245,9 @@ import Testing
   }
 }
 
-private func copySamples(_ samples: Span<Double>, count: Int) -> [Double] {
+private func copySamples(_ samples: Span<Float>, count: Int) -> [Float] {
   precondition(count >= 0 && count <= samples.count)
-  var copy: [Double] = []
+  var copy: [Float] = []
   copy.reserveCapacity(count)
   for index in 0..<count {
     copy.append(samples[index])

@@ -4,7 +4,7 @@ import Testing
 @Suite struct AudioSampleRingTests {
   @Test func batchWritesRemainAlignedAcrossWraparoundAndBackpressure() {
     let ring = AudioSampleRing(capacity: 2, channels: 2)
-    let samples = [0.25, -0.5, 0.75, -1.0, 0.125, -0.25]
+    let samples: [Float] = [0.25, -0.5, 0.75, -1.0, 0.125, -0.25]
 
     #expect(ring.writeFrames(samples, startingAtSample: 0) == 2)
     #expect(ring.sample(frameOffset: 0, channel: 0, startingAt: 0) == 0.25)
@@ -22,14 +22,14 @@ import Testing
   @Test func batchWritesSupportMonoAndSurroundChannelCounts() {
     for channelCount in [1, 6] {
       let ring = AudioSampleRing(capacity: 2, channels: channelCount)
-      let samples = (0..<(channelCount * 2)).map(Double.init)
+      let samples = (0..<(channelCount * 2)).map(Float.init)
 
       #expect(ring.writeFrames(samples, startingAtSample: 0) == 2)
       for channel in 0..<channelCount {
-        #expect(ring.sample(frameOffset: 0, channel: channel, startingAt: 0) == Double(channel))
+        #expect(ring.sample(frameOffset: 0, channel: channel, startingAt: 0) == Float(channel))
         #expect(
           ring.sample(frameOffset: 1, channel: channel, startingAt: 0)
-            == Double(channelCount + channel)
+            == Float(channelCount + channel)
         )
       }
     }
@@ -37,7 +37,7 @@ import Testing
 
   @Test func spanWritesUseOnlyTheDecodedSampleCount() {
     let ring = AudioSampleRing(capacity: 2, channels: 2)
-    let samples = [0.25, -0.5, 0.75, -1.0]
+    let samples: [Float] = [0.25, -0.5, 0.75, -1.0]
 
     #expect(ring.writeFrames(samples.span, sampleCount: 2, startingAtSample: 0) == 1)
     #expect(ring.framesAvailable == 1)
@@ -47,10 +47,10 @@ import Testing
 
   @Test func renderCopiesAllSourceChannelsInFrameOrder() {
     let ring = AudioSampleRing(capacity: 2, channels: 3)
-    let input = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    let input: [Float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
     #expect(ring.writeFrames(input, startingAtSample: 0) == 2)
 
-    var output = [Double](repeating: 0, count: input.count)
+    var output = [Float](repeating: 0, count: input.count)
     output.withUnsafeMutableBufferPointer { buffer in
       var span = unsafe buffer.mutableSpan
       ring.renderFrames(

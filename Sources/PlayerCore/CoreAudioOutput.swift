@@ -15,20 +15,20 @@ private struct OutputBuffers: ~Copyable {
     for index in list.indices {
       let channels = Int(unsafe list[index].mNumberChannels)
       unsafe list[index].mDataByteSize =
-        UInt32(frames * channels * MemoryLayout<Double>.size)
+        UInt32(frames * channels * MemoryLayout<Float>.size)
     }
   }
 
   func forEach(
-    _ body: (_ samples: inout MutableSpan<Double>, _ channels: Int, _ firstChannel: Int) -> Void
+    _ body: (_ samples: inout MutableSpan<Float>, _ channels: Int, _ firstChannel: Int) -> Void
   ) {
     var firstChannel = 0
     for unsafe buffer in list {
       let channels = Int(unsafe buffer.mNumberChannels)
       if let data = unsafe buffer.mData, channels > 0 {
-        let count = Int(unsafe buffer.mDataByteSize) / MemoryLayout<Double>.size
+        let count = Int(unsafe buffer.mDataByteSize) / MemoryLayout<Float>.size
         let pointer = unsafe UnsafeMutableBufferPointer(
-          start: data.assumingMemoryBound(to: Double.self),
+          start: data.assumingMemoryBound(to: Float.self),
           count: count
         )
         var samples = unsafe pointer.mutableSpan
@@ -144,11 +144,11 @@ private final class CoreAudioOutputUnit {
     format.mSampleRate = info.sampleRate
     format.mFormatID = kAudioFormatLinearPCM
     format.mFormatFlags = kAudioFormatFlagsNativeFloatPacked
-    format.mBytesPerPacket = UInt32(channels * MemoryLayout<Double>.size)
+    format.mBytesPerPacket = UInt32(channels * MemoryLayout<Float>.size)
     format.mFramesPerPacket = 1
-    format.mBytesPerFrame = UInt32(channels * MemoryLayout<Double>.size)
+    format.mBytesPerFrame = UInt32(channels * MemoryLayout<Float>.size)
     format.mChannelsPerFrame = UInt32(channels)
-    format.mBitsPerChannel = 8 * UInt32(MemoryLayout<Double>.size)
+    format.mBitsPerChannel = 8 * UInt32(MemoryLayout<Float>.size)
     try unsafe Self.set(
       unit,
       property: kAudioUnitProperty_StreamFormat,

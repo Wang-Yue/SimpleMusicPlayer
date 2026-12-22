@@ -95,11 +95,11 @@ private final class AudioToolboxFileDecoder {
       clientFormat.mSampleRate = targetSampleRate
       clientFormat.mFormatID = kAudioFormatLinearPCM
       clientFormat.mFormatFlags = kAudioFormatFlagsNativeFloatPacked
-      clientFormat.mBytesPerPacket = UInt32(decodedChannels * MemoryLayout<Double>.size)
+      clientFormat.mBytesPerPacket = UInt32(decodedChannels * MemoryLayout<Float>.size)
       clientFormat.mFramesPerPacket = 1
-      clientFormat.mBytesPerFrame = UInt32(decodedChannels * MemoryLayout<Double>.size)
+      clientFormat.mBytesPerFrame = UInt32(decodedChannels * MemoryLayout<Float>.size)
       clientFormat.mChannelsPerFrame = UInt32(decodedChannels)
-      clientFormat.mBitsPerChannel = UInt32(8 * MemoryLayout<Double>.size)
+      clientFormat.mBitsPerChannel = UInt32(8 * MemoryLayout<Float>.size)
       try unsafe Self.setProperty(
         openedFile,
         kExtAudioFileProperty_ClientDataFormat,
@@ -144,11 +144,11 @@ private final class AudioToolboxFileDecoder {
     }
   }
 
-  func read(into samples: inout [Double], maxFrames: Int) throws -> Int {
+  func read(into samples: inout [Float], maxFrames: Int) throws -> Int {
     guard maxFrames > 0, channels > 0,
       maxFrames <= Int.max / channels,
       maxFrames <= Int(UInt32.max),
-      maxFrames * channels <= Int(UInt32.max) / MemoryLayout<Double>.size,
+      maxFrames * channels <= Int(UInt32.max) / MemoryLayout<Float>.size,
       samples.count >= maxFrames * channels,
       let file = unsafe file
     else {
@@ -162,7 +162,7 @@ private final class AudioToolboxFileDecoder {
         mNumberBuffers: 1,
         mBuffers: AudioBuffer(
           mNumberChannels: UInt32(channels),
-          mDataByteSize: UInt32(maxFrames * channels * MemoryLayout<Double>.size),
+          mDataByteSize: UInt32(maxFrames * channels * MemoryLayout<Float>.size),
           mData: UnsafeMutableRawPointer(baseAddress)
         )
       )
@@ -390,7 +390,7 @@ public enum AudioToolboxDecoder {
     _ track: AudioTrack,
     startingAt offset: TimeInterval,
     outputSampleRate: Double? = nil,
-    emit: (Span<Double>, Int) throws -> Void
+    emit: (Span<Float>, Int) throws -> Void
   ) throws {
     guard offset.isFinite, offset >= 0, offset < track.duration else {
       throw AudioDecodingError.invalidTrackOffset(track.url, offset)
@@ -427,7 +427,7 @@ public enum AudioToolboxDecoder {
     }
 
     var framesRemaining = Int(((track.duration - offset) * targetSampleRate).rounded())
-    var samples = [Double](repeating: 0, count: readFrames * track.channels)
+    var samples = [Float](repeating: 0, count: readFrames * track.channels)
     while framesRemaining > 0 && !Task.isCancelled {
       let request = min(framesRemaining, readFrames)
       let framesRead: Int
