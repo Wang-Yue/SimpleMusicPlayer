@@ -1,4 +1,3 @@
-import AudioToolbox
 import CoreAudio
 import Darwin
 import Foundation
@@ -22,15 +21,12 @@ public enum CoreAudioOutputError: Error, LocalizedError {
   case noOutputDevice
   case invalidSampleRate(Double)
   case propertyReadFailed(String, OSStatus)
-  case outputUnitFailed(String, OSStatus)
   case outputDeviceUnavailable(UInt32)
   case sampleRateChangeTimedOut(UInt32, Double)
   case deviceAlreadyHogged(UInt32, Int32)
   case deviceHogFailed(String, OSStatus)
   case deviceHogTimedOut(UInt32, String)
-  case outputStopAndHogReleaseFailed(String, String)
   case setupAndHogReleaseFailed(String, String)
-  case invalidChannelLayout(Int)
 
   public var errorDescription: String? {
     switch self {
@@ -42,8 +38,6 @@ public enum CoreAudioOutputError: Error, LocalizedError {
       "The selected Core Audio device has an invalid sample rate: \(sampleRate)."
     case .propertyReadFailed(let property, let status):
       "Could not read Core Audio property \(property) (status \(status))."
-    case .outputUnitFailed(let operation, let status):
-      "Core Audio \(operation) failed (status \(status))."
     case .outputDeviceUnavailable(let id):
       "Core Audio output device \(id) is no longer available."
     case .sampleRateChangeTimedOut(let id, let sampleRate):
@@ -54,12 +48,8 @@ public enum CoreAudioOutputError: Error, LocalizedError {
       "Could not \(operation) the Core Audio output device hog (status \(status))."
     case .deviceHogTimedOut(let id, let operation):
       "Timed out while \(operation) the hog for Core Audio output device \(id)."
-    case .outputStopAndHogReleaseFailed(let stopError, let hogError):
-      "Could not stop Core Audio output (\(stopError)) or release device hog (\(hogError))."
     case .setupAndHogReleaseFailed(let setupError, let hogError):
       "Could not configure Core Audio output (\(setupError)) or release device hog (\(hogError))."
-    case .invalidChannelLayout(let channels):
-      "Could not describe the \(channels)-channel audio layout to Core Audio."
     }
   }
 }
@@ -184,111 +174,6 @@ enum CoreAudioProperties {
       throw CoreAudioOutputError.noOutputDevice
     }
     return (device, info)
-  }
-
-  static func preferredOutputChannelLabels(for device: AudioDeviceID) throws -> [UInt32]? {
-    var property = address(
-      kAudioDevicePropertyPreferredChannelLayout,
-      scope: kAudioObjectPropertyScopeOutput
-    )
-    var size: UInt32 = 0
-    let sizeStatus = unsafe AudioObjectGetPropertyDataSize(device, &property, 0, nil, &size)
-    if sizeStatus == kAudioHardwareUnknownPropertyError || size == 0 { return nil }
-    guard sizeStatus == noErr else {
-      throw CoreAudioOutputError.propertyReadFailed("preferred output channel layout", sizeStatus)
-    }
-
-    var bytes = [UInt8](repeating: 0, count: Int(size))
-    let readStatus = bytes.withUnsafeMutableBytes { buffer in
-      guard let baseAddress = buffer.baseAddress else { return kAudioHardwareBadPropertySizeError }
-      return unsafe AudioObjectGetPropertyData(
-        device, &property, 0, nil, &size, baseAddress
-      )
-    }
-    guard readStatus == noErr else {
-      throw CoreAudioOutputError.propertyReadFailed("preferred output channel layout", readStatus)
-    }
-    return try unsafe channelLabels(fromLayoutData: bytes)
-  }
-
-  @unsafe static func channelLabels(fromLayoutData bytes: [UInt8]) throws -> [UInt32]? {
-    let headerSize = MemoryLayout<AudioChannelLayout>.size
-      - MemoryLayout<AudioChannelDescription>.stride
-    guard bytes.count >= headerSize else { return nil }
-    let layoutTag = bytes.withUnsafeBytes { raw in
-      unsafe raw.loadUnaligned(fromByteOffset: 0, as: AudioChannelLayoutTag.self)
-    }
-    let bitmap = bytes.withUnsafeBytes { raw in
-      unsafe raw.loadUnaligned(
-        fromByteOffset: MemoryLayout<AudioChannelLayoutTag>.size,
-        as: UInt32.self
-      )
-    }
-    let descriptionCount = bytes.withUnsafeBytes { raw in
-      unsafe raw.loadUnaligned(
-        fromByteOffset: MemoryLayout<AudioChannelLayoutTag>.size + MemoryLayout<AudioChannelBitmap>.size,
-        as: UInt32.self
-      )
-    }
-
-    if layoutTag == kAudioChannelLayoutTag_UseChannelDescriptions {
-      guard descriptionCount <= 256 else { return nil }
-      let requiredSize = headerSize
-        + Int(truncatingIfNeeded: descriptionCount) * MemoryLayout<AudioChannelDescription>.stride
-      guard requiredSize <= bytes.count else { return nil }
-      return bytes.withUnsafeBytes { raw in
-        (0..<Int(truncatingIfNeeded: descriptionCount)).map { index in
-          let description = unsafe raw.loadUnaligned(
-            fromByteOffset: headerSize + index * MemoryLayout<AudioChannelDescription>.stride,
-            as: AudioChannelDescription.self
-          )
-          return description.mChannelLabel
-        }
-      }
-    }
-
-    let propertyID: AudioFormatPropertyID
-    let specifierSize: UInt32
-    var specifier: UInt32
-    if layoutTag == kAudioChannelLayoutTag_UseChannelBitmap {
-      propertyID = kAudioFormatProperty_ChannelLayoutForBitmap
-      specifier = bitmap
-      specifierSize = UInt32(MemoryLayout<UInt32>.size)
-    } else {
-      propertyID = kAudioFormatProperty_ChannelLayoutForTag
-      specifier = UInt32(layoutTag)
-      specifierSize = UInt32(MemoryLayout<AudioChannelLayoutTag>.size)
-    }
-
-    var expandedSize: UInt32 = 0
-    let infoStatus = withUnsafePointer(to: &specifier) { pointer in
-      unsafe AudioFormatGetPropertyInfo(propertyID, specifierSize, pointer, &expandedSize)
-    }
-    guard infoStatus == noErr, expandedSize >= UInt32(headerSize) else { return nil }
-
-    var expanded = [UInt8](repeating: 0, count: Int(expandedSize))
-    let expandedStatus = expanded.withUnsafeMutableBytes { destination in
-      guard let baseAddress = destination.baseAddress else { return kAudioFormatBadPropertySizeError }
-      return withUnsafePointer(to: &specifier) { pointer in
-        unsafe AudioFormatGetProperty(
-          propertyID,
-          specifierSize,
-          pointer,
-          &expandedSize,
-          baseAddress
-        )
-      }
-    }
-    guard expandedStatus == noErr else { return nil }
-    let expandedTag = expanded.withUnsafeBytes { raw in
-      unsafe raw.loadUnaligned(fromByteOffset: 0, as: AudioChannelLayoutTag.self)
-    }
-    guard expandedTag == kAudioChannelLayoutTag_UseChannelDescriptions else {
-      let channelCount = Int(expandedTag & 0xFFFF)
-      guard channelCount > 0, channelCount <= 256 else { return nil }
-      return AudioChannelLabel.standardLayout(channelCount: channelCount)
-    }
-    return try unsafe channelLabels(fromLayoutData: expanded)
   }
 
   static func supportsSampleRate(_ sampleRate: Double, on device: AudioDeviceID) throws -> Bool {
@@ -418,27 +303,6 @@ enum CoreAudioProperties {
       channels: channels,
       bufferFrames: Int(bufferFrames)
     )
-  }
-}
-
-enum AudioChannelMapping {
-  static func sourceIndices(
-    sourceLabels: [UInt32],
-    destinationLabels: [UInt32]
-  ) -> [Int32]? {
-    var indices: [Int32] = []
-    indices.reserveCapacity(destinationLabels.count)
-    var usedSources = Set<Int>()
-    for label in destinationLabels {
-      guard let index = sourceLabels.indices.first(where: {
-        !usedSources.contains($0) && sourceLabels[$0] == label
-      }) else {
-        return nil
-      }
-      usedSources.insert(index)
-      indices.append(Int32(index))
-    }
-    return indices
   }
 }
 

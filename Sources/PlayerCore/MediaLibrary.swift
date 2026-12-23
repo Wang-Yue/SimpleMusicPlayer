@@ -8,9 +8,6 @@ public struct LibraryScanResult: Sendable {
 public enum MediaLibraryError: Error, LocalizedError {
   case cannotInspectPath(URL, Error)
   case unreadableCue(URL, Error)
-  case missingCueAudio(URL)
-  case unreadableCueAudio(URL, Error)
-  case invalidCueRange(URL, Int)
 
   public var errorDescription: String? {
     switch self {
@@ -18,12 +15,6 @@ public enum MediaLibraryError: Error, LocalizedError {
       "Cannot inspect \(url.path): \(error.localizedDescription)"
     case .unreadableCue(let url, let error):
       "Cannot read CUE sheet \(url.path): \(error.localizedDescription)"
-    case .missingCueAudio(let url):
-      "CUE sheet references missing audio: \(url.path)"
-    case .unreadableCueAudio(let url, let error):
-      "Cannot inspect audio referenced by CUE \(url.path): \(error.localizedDescription)"
-    case .invalidCueRange(let url, let number):
-      "CUE track \(number) has an invalid range in \(url.lastPathComponent)."
     }
   }
 }
@@ -95,8 +86,7 @@ public enum MediaLibrary {
           startTime: cueTrack.startSeconds,
           duration: end - cueTrack.startSeconds,
           sampleRate: metadata.sampleRate,
-          channels: metadata.channels,
-          channelLabels: metadata.channelLabels
+          channels: metadata.channels
         ))
     }
 
@@ -110,8 +100,7 @@ public enum MediaLibrary {
           album: metadata.album,
           duration: metadata.duration,
           sampleRate: metadata.sampleRate,
-          channels: metadata.channels,
-          channelLabels: metadata.channelLabels
+          channels: metadata.channels
         ))
     }
 

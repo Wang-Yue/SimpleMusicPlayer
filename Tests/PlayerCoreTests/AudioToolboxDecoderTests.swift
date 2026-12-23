@@ -15,8 +15,7 @@ import Testing
       title: "Test tone",
       duration: metadata.duration,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0) { chunk, sampleCount in
@@ -43,8 +42,7 @@ import Testing
       startTime: 0.003,
       duration: 0.007,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0.002) { chunk, sampleCount in
@@ -68,8 +66,7 @@ import Testing
       title: "Test tone",
       duration: metadata.duration,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0) { chunk, sampleCount in
@@ -96,8 +93,7 @@ import Testing
       startTime: 0.003,
       duration: 0.007,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var samples: [Float] = []
     try AudioToolboxDecoder.decode(track, startingAt: 0.002) { chunk, sampleCount in
@@ -120,8 +116,7 @@ import Testing
       title: "Mono tone",
       duration: metadata.duration,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var decodedSampleCount = 0
     try AudioToolboxDecoder.decode(track, startingAt: 0) { _, sampleCount in
@@ -129,7 +124,6 @@ import Testing
     }
 
     #expect(metadata.channels == 1)
-    #expect(metadata.channelLabels == [AudioChannelLabel.center.rawValue])
     #expect(decodedSampleCount == 4_800)
   }
 
@@ -145,8 +139,7 @@ import Testing
       title: "Mono tone",
       duration: metadata.duration,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var decodedSampleCount = 0
     try AudioToolboxDecoder.decode(track, startingAt: 0) { _, sampleCount in
@@ -154,7 +147,6 @@ import Testing
     }
 
     #expect(metadata.channels == 1)
-    #expect(metadata.channelLabels.count == 1)
     #expect(decodedSampleCount == 480)
   }
 
@@ -170,8 +162,7 @@ import Testing
       title: "Surround tone",
       duration: metadata.duration,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var decodedSampleCount = 0
     try AudioToolboxDecoder.decode(track, startingAt: 0) { _, sampleCount in
@@ -179,7 +170,6 @@ import Testing
     }
 
     #expect(metadata.channels == 6)
-    #expect(metadata.channelLabels == [1, 2, 3, 4, 5, 6])
     #expect(decodedSampleCount == 480 * 6)
   }
 
@@ -195,8 +185,7 @@ import Testing
       title: "Test tone",
       duration: metadata.duration,
       sampleRate: metadata.sampleRate,
-      channels: metadata.channels,
-      channelLabels: metadata.channelLabels
+      channels: metadata.channels
     )
     var decodedSampleCount = 0
     try AudioToolboxDecoder.decode(track, startingAt: 0, outputSampleRate: 44_100) { _, sampleCount in

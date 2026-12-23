@@ -29,7 +29,6 @@ private final class AudioToolboxFileDecoder {
   let duration: TimeInterval
   let sampleRate: Double
   let channels: Int
-  let channelLabels: [UInt32]
   let title: String?
   let artist: String?
   let album: String?
@@ -68,22 +67,6 @@ private final class AudioToolboxFileDecoder {
       }
 
       let layoutData = try unsafe Self.fileChannelLayout(openedFile)
-      let layoutLabels: [UInt32]?
-      if let layoutData {
-        layoutLabels = try unsafe CoreAudioProperties.channelLabels(fromLayoutData: layoutData)
-      } else {
-        layoutLabels = nil
-      }
-      let labels = layoutLabels.flatMap { $0.count == decodedChannels ? $0 : nil }
-        ?? AudioChannelLabel.standardLayout(channelCount: decodedChannels)
-      guard labels.count == decodedChannels,
-        labels.allSatisfy({ $0 != AudioChannelLabel.unknown.rawValue })
-      else {
-        throw AudioToolboxFileDecoderError.unsupportedFormat(
-          "channel labels \(labels) do not match \(decodedChannels) channels"
-        )
-      }
-
       let targetSampleRate = outputSampleRate ?? decodedSampleRate
       guard targetSampleRate.isFinite, targetSampleRate > 0 else {
         throw AudioToolboxFileDecoderError.unsupportedFormat(
@@ -113,7 +96,6 @@ private final class AudioToolboxFileDecoder {
       duration = Double(fileFrames) / format.mSampleRate
       sampleRate = decodedSampleRate
       channels = decodedChannels
-      channelLabels = labels
       let tags = unsafe Self.metadata(for: openedFile)
       title = tags.title
       artist = tags.artist
@@ -323,7 +305,6 @@ public struct AudioFileMetadata: Sendable {
   public let duration: TimeInterval
   public let sampleRate: Double
   public let channels: Int
-  public let channelLabels: [UInt32]
 
   public init(
     title: String? = nil,
@@ -331,8 +312,7 @@ public struct AudioFileMetadata: Sendable {
     album: String? = nil,
     duration: TimeInterval,
     sampleRate: Double,
-    channels: Int,
-    channelLabels: [UInt32]? = nil
+    channels: Int
   ) {
     self.title = title
     self.artist = artist
@@ -340,7 +320,6 @@ public struct AudioFileMetadata: Sendable {
     self.duration = duration
     self.sampleRate = sampleRate
     self.channels = channels
-    self.channelLabels = channelLabels ?? AudioChannelLabel.standardLayout(channelCount: channels)
   }
 }
 
@@ -367,12 +346,8 @@ public enum AudioToolboxDecoder {
       throw AudioDecodingError.openFailed(url, error.localizedDescription)
     }
     guard decoder.duration.isFinite, decoder.duration > 0, decoder.sampleRate > 0,
-      decoder.channels > 0, decoder.channels <= 256,
-      decoder.channelLabels.count == decoder.channels
+      decoder.channels > 0, decoder.channels <= 256
     else {
-      throw AudioDecodingError.invalidMetadata(url)
-    }
-    guard decoder.channelLabels.allSatisfy({ $0 != AudioChannelLabel.unknown.rawValue }) else {
       throw AudioDecodingError.invalidMetadata(url)
     }
     return AudioFileMetadata(
@@ -381,8 +356,7 @@ public enum AudioToolboxDecoder {
       album: decoder.album,
       duration: decoder.duration,
       sampleRate: decoder.sampleRate,
-      channels: decoder.channels,
-      channelLabels: decoder.channelLabels
+      channels: decoder.channels
     )
   }
 
@@ -407,12 +381,8 @@ public enum AudioToolboxDecoder {
     } catch {
       throw AudioDecodingError.openFailed(track.url, error.localizedDescription)
     }
-    guard track.channelLabels.count == track.channels else {
-      throw AudioDecodingError.invalidChannelLayout(track.url)
-    }
     guard decoder.sampleRate == track.sampleRate,
-      decoder.channels == track.channels,
-      decoder.channelLabels == track.channelLabels
+      decoder.channels == track.channels
     else {
       throw AudioDecodingError.sourceFormatChanged(track.url)
     }
@@ -452,7 +422,6 @@ public enum AudioDecodingError: Error, LocalizedError {
   case seekFailed(URL, String)
   case readFailed(URL)
   case malformedPCM(URL)
-  case invalidChannelLayout(URL)
 
   public var errorDescription: String? {
     switch self {
@@ -470,8 +439,6 @@ public enum AudioDecodingError: Error, LocalizedError {
       "Audio decoding failed for \(url.lastPathComponent)."
     case .malformedPCM(let url):
       "The decoder returned malformed PCM frames for \(url.lastPathComponent)."
-    case .invalidChannelLayout(let url):
-      "The audio channel layout is invalid for \(url.lastPathComponent)."
     }
   }
 }
