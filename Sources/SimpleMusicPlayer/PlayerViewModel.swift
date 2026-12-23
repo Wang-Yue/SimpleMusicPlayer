@@ -16,17 +16,41 @@ final class PlayerViewModel {
   var errorMessage: String?
 
   @ObservationIgnored private var positionTask: Task<Void, Never>?
+  @ObservationIgnored private var observerTask: Task<Void, Never>?
   @ObservationIgnored private var didLoadCommandLinePaths = false
 
   deinit {
     positionTask?.cancel()
+    observerTask?.cancel()
   }
 
   func initialize() async {
+    startObservingPlayer()
     await loadOutputDevices()
     guard !didLoadCommandLinePaths else { return }
     didLoadCommandLinePaths = true
     await loadCommandLinePaths()
+  }
+
+  private func startObservingPlayer() {
+    guard observerTask == nil else { return }
+    observerTask = Task { [weak self] in
+      guard let self else { return }
+      let stream = await player.snapshots()
+      for await updated in stream {
+        guard !Task.isCancelled else { break }
+        self.apply(updated)
+      }
+    }
+  }
+
+  private func apply(_ updated: PlayerSnapshot) {
+    snapshot = updated
+    playbackPosition = updated.position
+    if let error = updated.error {
+      errorMessage = error
+    }
+    updatePositionTask()
   }
 
   func loadCommandLinePaths() async {
@@ -182,7 +206,7 @@ final class PlayerViewModel {
     positionTask = Task { [weak self] in
       while !Task.isCancelled {
         do {
-          try await Task.sleep(for: .milliseconds(1000))
+          try await Task.sleep(for: .milliseconds(500))
         } catch {
           break
         }
