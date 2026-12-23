@@ -88,7 +88,7 @@ final class PlayerViewModel {
   }
 
   func togglePlayback() async {
-    if snapshot.isPlaying || snapshot.isPaused {
+    if snapshot.isPlaying {
       await player.togglePause()
     } else {
       do {

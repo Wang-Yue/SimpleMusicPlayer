@@ -6,8 +6,6 @@ public struct CoreAudioOutputInfo: Sendable {
   public let deviceID: UInt32
   public let deviceName: String
   public let sampleRate: Double
-  public let channels: Int
-  public let bufferFrames: Int
 }
 
 public struct CoreAudioOutputDevice: Identifiable, Hashable, Sendable {
@@ -270,11 +268,6 @@ enum CoreAudioProperties {
       address(kAudioDevicePropertyNominalSampleRate),
       initial: Float64(0)
     )
-    let bufferFrames = try read(
-      device,
-      address(kAudioDevicePropertyBufferFrameSize, scope: kAudioObjectPropertyScopeOutput),
-      initial: UInt32(512)
-    )
     var channels = 0
     for stream in streams {
       let format: AudioStreamBasicDescription = try read(
@@ -299,9 +292,7 @@ enum CoreAudioProperties {
     return CoreAudioOutputInfo(
       deviceID: device,
       deviceName: deviceName,
-      sampleRate: sampleRate,
-      channels: channels,
-      bufferFrames: Int(bufferFrames)
+      sampleRate: sampleRate
     )
   }
 }

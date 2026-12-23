@@ -45,9 +45,7 @@ final class CoreAudioOutputPlugin {
     self.info = CoreAudioOutputInfo(
       deviceID: deviceInfo.deviceID,
       deviceName: deviceInfo.deviceName,
-      sampleRate: activeSampleRate,
-      channels: deviceInfo.channels,
-      bufferFrames: deviceInfo.bufferFrames
+      sampleRate: activeSampleRate
     )
   }
 

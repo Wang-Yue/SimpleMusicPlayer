@@ -32,9 +32,4 @@ public struct AudioTrack: Identifiable, Sendable, Equatable {
     self.sampleRate = sampleRate
     self.channels = channels
   }
-
-  public var displayName: String {
-    guard let artist, !artist.isEmpty else { return title }
-    return "\(artist) — \(title)"
-  }
 }

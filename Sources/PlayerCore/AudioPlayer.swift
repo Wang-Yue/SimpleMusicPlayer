@@ -3,37 +3,25 @@ import Foundation
 
 public struct PlayerSnapshot: Sendable {
   public let tracks: [AudioTrack]
-  public let queuedTracks: [AudioTrack]
   public let currentIndex: Int?
   public let isPlaying: Bool
   public let isPaused: Bool
   public let position: TimeInterval
-  public let shuffleEnabled: Bool
-  public let repeatEnabled: Bool
-  public let outputDevice: String?
   public let error: String?
 
   public init(
     tracks: [AudioTrack] = [],
-    queuedTracks: [AudioTrack] = [],
     currentIndex: Int? = nil,
     isPlaying: Bool = false,
     isPaused: Bool = false,
     position: TimeInterval = 0,
-    shuffleEnabled: Bool = false,
-    repeatEnabled: Bool = false,
-    outputDevice: String? = nil,
     error: String? = nil
   ) {
     self.tracks = tracks
-    self.queuedTracks = queuedTracks
     self.currentIndex = currentIndex
     self.isPlaying = isPlaying
     self.isPaused = isPaused
     self.position = position
-    self.shuffleEnabled = shuffleEnabled
-    self.repeatEnabled = repeatEnabled
-    self.outputDevice = outputDevice
     self.error = error
   }
 
@@ -53,7 +41,8 @@ public actor AudioPlayer {
     let sampleRate: Double
   }
 
-  private var playlist = PlaybackPlan()
+  private var tracks: [AudioTrack] = []
+  private var nextTrackCursor = 0
   private var segments: [ScheduledSegment] = []
   private var nextSegmentID: UInt64 = 0
 
@@ -162,19 +151,14 @@ public actor AudioPlayer {
     let generation = advancePlaybackGeneration()
     stopPlayback(clearError: true, generation: generation)
     guard playbackGeneration == generation else { return }
-    playlist.replace(with: newTracks)
-    notifyObservers()
-  }
-
-  public func appendToLibrary(_ newTracks: [AudioTrack]) {
-    playlist.append(newTracks)
+    tracks = newTracks
     notifyObservers()
   }
 
   public func play(index: Int? = nil) async throws {
-    guard !playlist.isEmpty else { return }
+    guard !tracks.isEmpty else { return }
     let selected = index ?? currentIndex ?? 0
-    guard playlist.contains(selected) else {
+    guard tracks.indices.contains(selected) else {
       throw AudioPlayerError.invalidTrackIndex(selected)
     }
     try await beginPlayback(index: selected, offset: 0)
@@ -199,39 +183,21 @@ public actor AudioPlayer {
   }
 
   public func next() async throws {
-    guard let nextIndex = playlist.nextManualIndex(after: currentIndex) else { return }
+    guard !tracks.isEmpty else { return }
+    let nextIndex = currentIndex.map { ($0 + 1) % tracks.count } ?? 0
     try await beginPlayback(index: nextIndex, offset: 0)
   }
 
   public func previous() async throws {
-    guard let previousIndex = playlist.previousManualIndex(before: currentIndex) else { return }
+    guard !tracks.isEmpty else { return }
+    let previousIndex = currentIndex.map { $0 == 0 ? tracks.count - 1 : $0 - 1 } ?? 0
     try await beginPlayback(index: previousIndex, offset: 0)
   }
 
   public func seek(to position: TimeInterval) async throws {
     guard let currentIndex else { return }
-    let target = min(max(position, 0), max(playlist.tracks[currentIndex].duration - 0.05, 0))
+    let target = min(max(position, 0), max(tracks[currentIndex].duration - 0.05, 0))
     try await beginPlayback(index: currentIndex, offset: target)
-  }
-
-  public func enqueue(index: Int) throws {
-    try playlist.enqueue(index)
-    notifyObservers()
-  }
-
-  public func removeQueued(at index: Int) {
-    playlist.removeQueued(at: index)
-    notifyObservers()
-  }
-
-  public func toggleShuffle() {
-    playlist.shuffleEnabled.toggle()
-    notifyObservers()
-  }
-
-  public func toggleRepeat() {
-    playlist.repeatEnabled.toggle()
-    notifyObservers()
   }
 
   public func snapshot() -> PlayerSnapshot {
@@ -245,15 +211,11 @@ public actor AudioPlayer {
 
   private func buildSnapshot() -> PlayerSnapshot {
     PlayerSnapshot(
-      tracks: playlist.tracks,
-      queuedTracks: playlist.queuedTracks,
+      tracks: tracks,
       currentIndex: currentIndex,
       isPlaying: isPlaying,
       isPaused: isPaused,
       position: currentPosition,
-      shuffleEnabled: playlist.shuffleEnabled,
-      repeatEnabled: playlist.repeatEnabled,
-      outputDevice: output?.info.deviceName ?? selectedOutputDevice?.name,
       error: lastError
     )
   }
@@ -273,14 +235,13 @@ public actor AudioPlayer {
     guard playbackGeneration == generation else { return }
     isStopping = false
 
-    playlist.start(from: index)
-    _ = playlist.nextDecodeIndex(isFirstSegment: true)
+    nextTrackCursor = index + 1
     segments.removeAll(keepingCapacity: true)
     currentIndex = index
     currentPosition = offset
     lastError = nil
 
-    let track = playlist.tracks[index]
+    let track = tracks[index]
     let file: AVAudioFile
     do {
       file = try AVAudioFile(forReading: track.url)
@@ -376,12 +337,14 @@ public actor AudioPlayer {
       !isStopping,
       segments.count < 2,
       pendingFormatChangeTrackIndex == nil,
-      let nextIndex = playlist.nextDecodeIndex(isFirstSegment: false)
+      tracks.indices.contains(nextTrackCursor)
     else {
       return
     }
 
-    let track = playlist.tracks[nextIndex]
+    let nextIndex = nextTrackCursor
+    nextTrackCursor += 1
+    let track = tracks[nextIndex]
     do {
       let file = try AVAudioFile(forReading: track.url)
       guard file.processingFormat == output.format else {
@@ -449,7 +412,7 @@ public actor AudioPlayer {
     }
 
     let active = segments[0]
-    let track = playlist.tracks[active.trackIndex]
+    let track = tracks[active.trackIndex]
     let framesIntoSegment = max(playedFrames - active.startPlayerFrame, 0)
     currentIndex = active.trackIndex
     currentPosition = min(
@@ -470,7 +433,7 @@ public actor AudioPlayer {
     }
 
     output = nil
-    playlist.resetPlan()
+    nextTrackCursor = 0
     segments.removeAll(keepingCapacity: true)
     currentIndex = nil
     currentPosition = 0
