@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 public struct PlayerSnapshot: Sendable {
@@ -43,17 +44,17 @@ public struct PlayerSnapshot: Sendable {
 }
 
 public actor AudioPlayer {
-  private struct DecodedSegment {
+  private struct ScheduledSegment {
     let id: UInt64
     let trackIndex: Int
     let startOffset: TimeInterval
-    let startRingFrame: Int
-    var decodedFrames: Int = 0
-    var isComplete: Bool = false
+    let startPlayerFrame: Int64
+    let frameCount: Int64
+    let sampleRate: Double
   }
 
   private var playlist = PlaybackPlan()
-  private var segments: [DecodedSegment] = []
+  private var segments: [ScheduledSegment] = []
   private var nextSegmentID: UInt64 = 0
 
   private var currentIndex: Int?
@@ -62,19 +63,10 @@ public actor AudioPlayer {
   private var isPaused = false
   private var isStopping = false
   private var playbackGeneration: UInt64 = 0
-  private var decoderFinished = true
   private var lastError: String?
-
-  private var activeSampleRate: Double?
-  private var activeChannels: Int?
-  private var activeChannelLabels: [UInt32]?
   private var pendingFormatChangeTrackIndex: Int?
 
-  private var ring: AudioSampleRing?
   private var output: CoreAudioOutputPlugin?
-  private var decoderTask: Task<Void, Never>?
-  private var drainTask: Task<Void, Never>?
-
   private var selectedOutputDeviceID: UInt32?
   private var selectedOutputDevice: CoreAudioOutputDevice?
   private var hogDeviceEnabled = false
@@ -168,7 +160,7 @@ public actor AudioPlayer {
 
   public func replaceLibrary(with newTracks: [AudioTrack]) async {
     let generation = advancePlaybackGeneration()
-    await stopPlayback(clearError: true, generation: generation)
+    stopPlayback(clearError: true, generation: generation)
     guard playbackGeneration == generation else { return }
     playlist.replace(with: newTracks)
     notifyObservers()
@@ -197,7 +189,7 @@ public actor AudioPlayer {
 
   public func stop() async {
     let generation = advancePlaybackGeneration()
-    await stopPlayback(clearError: true, generation: generation)
+    stopPlayback(clearError: true, generation: generation)
     notifyObservers()
   }
 
@@ -269,7 +261,7 @@ public actor AudioPlayer {
   ) async throws {
     let generation = requestedGeneration ?? advancePlaybackGeneration()
     guard playbackGeneration == generation else { return }
-    if let stopError = await stopPlayback(clearError: true, generation: generation) {
+    if let stopError = stopPlayback(clearError: true, generation: generation) {
       guard playbackGeneration == generation else { return }
       throw AudioPlayerError.outputStopFailed(stopError)
     }
@@ -277,251 +269,146 @@ public actor AudioPlayer {
     isStopping = false
 
     playlist.start(from: index)
+    _ = playlist.nextDecodeIndex(isFirstSegment: true)
     segments.removeAll(keepingCapacity: true)
     currentIndex = index
     currentPosition = offset
-    decoderFinished = false
     lastError = nil
 
     let track = playlist.tracks[index]
-    guard track.channels > 0,
-      track.channelLabels.count == track.channels,
-      track.sampleRate.isFinite,
-      track.sampleRate > 0
-    else {
+    let file: AVAudioFile
+    do {
+      file = try AVAudioFile(forReading: track.url)
+    } catch {
       currentIndex = nil
-      decoderFinished = true
-      throw AudioPlayerError.unsupportedTrackFormat(track)
+      throw AudioPlayerError.decodeFailed(error.localizedDescription)
     }
 
-    let ring = AudioSampleRing(
-      capacity: Int(max(track.sampleRate, 48_000) * 4),
-      channels: track.channels
-    )
     let output: CoreAudioOutputPlugin
     do {
       output = try CoreAudioOutputPlugin(
-        ring: ring,
         deviceID: selectedOutputDeviceID,
         sampleRate: track.sampleRate,
-        channels: track.channels,
-        channelLabels: track.channelLabels,
+        format: file.processingFormat,
         hogDevice: hogDeviceEnabled
       )
     } catch {
       currentIndex = nil
-      decoderFinished = true
       throw error
     }
 
-    let outputInfo = output.info
-    self.ring = ring
     self.output = output
-    activeSampleRate = outputInfo.sampleRate
-    activeChannels = track.channels
-    activeChannelLabels = track.channelLabels
-
-    startDecoder(
-      ring: ring,
-      initialOffset: offset,
-      outputSampleRate: outputInfo.sampleRate,
-      generation: generation
-    )
-
-    let prerollFrames = max(outputInfo.bufferFrames * 3, Int(outputInfo.sampleRate * 0.1))
-    for _ in 0..<200 {
-      guard playbackGeneration == generation, self.output === output, !isStopping else {
-        return
-      }
-      if ring.framesAvailable >= prerollFrames || decoderFinished || lastError != nil {
-        break
-      }
-      try? await Task.sleep(for: .milliseconds(10))
-    }
-    guard playbackGeneration == generation, self.output === output, !isStopping else {
-      return
-    }
-    if let lastError {
-      let decodeError = lastError
-      await stopPlayback(clearError: false, generation: generation)
-      guard playbackGeneration == generation else { return }
-      notifyObservers()
-      throw AudioPlayerError.decodeFailed(decodeError)
-    }
 
     do {
-      try output.start()
-      if startPaused {
-        output.pause(true)
-      }
+      try scheduleSegment(
+        file: file,
+        track: track,
+        trackIndex: index,
+        offset: offset,
+        on: output,
+        generation: generation
+      )
+      scheduleNextIfCompatible(on: output, generation: generation)
+      try output.start(paused: startPaused)
       isPlaying = true
       isPaused = startPaused
       notifyObservers()
     } catch {
-      await stopPlayback(clearError: false, generation: generation)
-      guard playbackGeneration == generation else { return }
+      stopPlayback(clearError: false, generation: generation)
       notifyObservers()
       throw error
     }
   }
 
-  private func startDecoder(
-    ring: AudioSampleRing,
-    initialOffset: TimeInterval,
-    outputSampleRate: Double,
-    generation: UInt64
-  ) {
-    decoderTask = Task.detached(priority: .userInitiated) { [weak self] in
-      var isFirstTrack = true
-      while !Task.isCancelled {
-        let trackOffset = isFirstTrack ? initialOffset : 0
-        guard let segmentInfo = await self?.nextTrackForDecoding(
-          offset: trackOffset,
-          ringWriteFrame: ring.framesWritten,
-          generation: generation
-        ) else {
-          break
-        }
-        isFirstTrack = false
-        let (segmentID, track) = segmentInfo
-        var framesForTrack = 0
-        do {
-          try AudioToolboxDecoder.decode(
-            track,
-            startingAt: trackOffset,
-            outputSampleRate: outputSampleRate
-          ) { samples, sampleCount in
-            guard track.channels > 0,
-              sampleCount <= samples.count,
-              sampleCount.isMultiple(of: track.channels)
-            else {
-              throw AudioDecodingError.malformedPCM(track.url)
-            }
-            var sampleOffset = 0
-            while sampleOffset < sampleCount {
-              if Task.isCancelled { throw CancellationError() }
-              let framesWritten = ring.writeFrames(
-                samples,
-                sampleCount: sampleCount,
-                startingAtSample: sampleOffset
-              )
-              if framesWritten == 0 {
-                Thread.sleep(forTimeInterval: 0.002)
-              } else {
-                sampleOffset += framesWritten * track.channels
-                framesForTrack += framesWritten
-              }
-            }
-          }
-          await self?.markSegmentComplete(
-            segmentID: segmentID,
-            decodedFrames: framesForTrack,
-            generation: generation
-          )
-        } catch {
-          await self?.markSegmentComplete(
-            segmentID: segmentID,
-            decodedFrames: framesForTrack,
-            generation: generation
-          )
-          if !Task.isCancelled {
-            await self?.decoderFailed(error.localizedDescription, generation: generation)
-          }
-          break
-        }
-      }
-      await self?.decoderDidFinish(generation: generation)
-    }
-  }
-
-  private func nextTrackForDecoding(
+  private func scheduleSegment(
+    file: AVAudioFile,
+    track: AudioTrack,
+    trackIndex: Int,
     offset: TimeInterval,
-    ringWriteFrame: Int,
+    on output: CoreAudioOutputPlugin,
     generation: UInt64
-  ) -> (UInt64, AudioTrack)? {
-    guard generation == playbackGeneration, !isStopping,
-      let nextIndex = playlist.nextDecodeIndex(isFirstSegment: segments.isEmpty)
-    else { return nil }
-
-    let track = playlist.tracks[nextIndex]
-    guard track.channels > 0, track.channelLabels.count == track.channels else {
-      decoderFailed(
-        "The audio channel layout is invalid: \(track.url.lastPathComponent).",
-        generation: generation
-      )
-      return nil
+  ) throws {
+    let fileRate = file.processingFormat.sampleRate
+    guard fileRate.isFinite, fileRate > 0 else {
+      throw AudioPlayerError.unsupportedTrackFormat(track)
     }
-
-    if let activeSampleRate,
-      let activeChannels,
-      let activeChannelLabels
-    {
-      let deviceID = output?.info.deviceID
-      let deviceSupportsTrackRate = deviceID.flatMap {
-        try? CoreAudioProperties.supportsSampleRate(track.sampleRate, on: $0)
-      } ?? false
-      let needsRateSwitch = deviceSupportsTrackRate && abs(track.sampleRate - activeSampleRate) > 0.01
-      if needsRateSwitch
-        || track.channels != activeChannels
-        || track.channelLabels != activeChannelLabels
-      {
-        pendingFormatChangeTrackIndex = nextIndex
-        return nil
-      }
+    let startFrame = AVAudioFramePosition(((track.startTime + offset) * fileRate).rounded())
+    let availableFrames = max(file.length - startFrame, 0)
+    let desiredFrames = Int64(((track.duration - offset) * fileRate).rounded())
+    let frameCount = min(max(desiredFrames, 1), availableFrames)
+    guard frameCount > 0 else {
+      throw AudioPlayerError.decodeFailed("Empty audio segment for \(track.title).")
     }
 
     nextSegmentID &+= 1
     let segmentID = nextSegmentID
+    let startPlayerFrame = segments.last.map { $0.startPlayerFrame + $0.frameCount } ?? 0
     segments.append(
-      DecodedSegment(
+      ScheduledSegment(
         id: segmentID,
-        trackIndex: nextIndex,
+        trackIndex: trackIndex,
         startOffset: offset,
-        startRingFrame: ringWriteFrame
+        startPlayerFrame: startPlayerFrame,
+        frameCount: frameCount,
+        sampleRate: fileRate
       )
     )
-    return (segmentID, track)
-  }
 
-  private func markSegmentComplete(
-    segmentID: UInt64,
-    decodedFrames: Int,
-    generation: UInt64
-  ) {
-    guard generation == playbackGeneration,
-      let index = segments.firstIndex(where: { $0.id == segmentID })
-    else { return }
-    segments[index].decodedFrames = decodedFrames
-    segments[index].isComplete = true
-  }
-
-  private func decoderFailed(_ message: String, generation: UInt64) {
-    guard generation == playbackGeneration else { return }
-    lastError = message
-    notifyObservers()
-  }
-
-  private func decoderDidFinish(generation: UInt64) {
-    guard generation == playbackGeneration else { return }
-    decoderFinished = true
-    scheduleDrainMonitor(generation: generation)
-  }
-
-  private func scheduleDrainMonitor(generation: UInt64) {
-    drainTask?.cancel()
-    drainTask = Task { [weak self] in
-      while !Task.isCancelled {
-        guard let self else { return }
-        let shouldContinue = await self.pollDrain(generation: generation)
-        if !shouldContinue { return }
-        try? await Task.sleep(for: .milliseconds(20))
-      }
+    output.scheduleSegment(
+      file: file,
+      startingFrame: startFrame,
+      frameCount: AVAudioFrameCount(frameCount)
+    ) { [weak self] in
+      Task { await self?.segmentDidFinish(segmentID: segmentID, generation: generation) }
     }
   }
 
-  private func pollDrain(generation: UInt64) async -> Bool {
-    guard generation == playbackGeneration, !isStopping, isPlaying else { return false }
-    guard let ring, ring.framesAvailable == 0 else { return true }
+  private func scheduleNextIfCompatible(
+    on output: CoreAudioOutputPlugin,
+    generation: UInt64
+  ) {
+    guard generation == playbackGeneration,
+      !isStopping,
+      segments.count < 2,
+      pendingFormatChangeTrackIndex == nil,
+      let nextIndex = playlist.nextDecodeIndex(isFirstSegment: false)
+    else {
+      return
+    }
+
+    let track = playlist.tracks[nextIndex]
+    do {
+      let file = try AVAudioFile(forReading: track.url)
+      guard file.processingFormat == output.format else {
+        pendingFormatChangeTrackIndex = nextIndex
+        return
+      }
+      try scheduleSegment(
+        file: file,
+        track: track,
+        trackIndex: nextIndex,
+        offset: 0,
+        on: output,
+        generation: generation
+      )
+    } catch {
+      lastError = error.localizedDescription
+      notifyObservers()
+    }
+  }
+
+  private func segmentDidFinish(segmentID: UInt64, generation: UInt64) async {
+    guard generation == playbackGeneration, !isStopping else { return }
+    segments.removeAll { $0.id == segmentID }
+
+    if !segments.isEmpty {
+      refreshPosition()
+      if let output {
+        scheduleNextIfCompatible(on: output, generation: generation)
+      }
+      notifyObservers()
+      return
+    }
 
     if let nextIndex = pendingFormatChangeTrackIndex {
       pendingFormatChangeTrackIndex = nil
@@ -534,55 +421,42 @@ public actor AudioPlayer {
           generation: newGeneration
         )
       } catch {
-        guard playbackGeneration == newGeneration else { return false }
+        guard playbackGeneration == newGeneration else { return }
         lastError = error.localizedDescription
-        await stopPlayback(clearError: false, generation: newGeneration)
+        stopPlayback(clearError: false, generation: newGeneration)
         notifyObservers()
       }
-      return false
+      return
     }
 
-    do {
-      try output?.stop()
-    } catch {
-      lastError = error.localizedDescription
-    }
-    isPlaying = false
-    isPaused = false
-    currentIndex = nil
-    currentPosition = 0
+    stopPlayback(clearError: true, generation: generation)
     notifyObservers()
-    return false
   }
 
   private func refreshPosition() {
-    guard let ring, let activeSampleRate, !segments.isEmpty else { return }
-    let playedFrames = ring.framesRead
+    guard let output, !segments.isEmpty else { return }
+    let playedFrames = output.playedFrames
 
     while segments.count > 1,
-      segments[0].isComplete,
-      playedFrames >= segments[0].startRingFrame + segments[0].decodedFrames
+      playedFrames >= segments[0].startPlayerFrame + segments[0].frameCount
     {
       segments.removeFirst()
     }
 
     let active = segments[0]
     let track = playlist.tracks[active.trackIndex]
-    let framesIntoSegment = max(playedFrames - active.startRingFrame, 0)
+    let framesIntoSegment = max(playedFrames - active.startPlayerFrame, 0)
     currentIndex = active.trackIndex
     currentPosition = min(
       track.duration,
-      active.startOffset + Double(framesIntoSegment) / activeSampleRate
+      active.startOffset + Double(framesIntoSegment) / active.sampleRate
     )
   }
 
   @discardableResult
-  private func stopPlayback(clearError: Bool, generation: UInt64) async -> String? {
+  private func stopPlayback(clearError: Bool, generation: UInt64) -> String? {
     guard playbackGeneration == generation else { return nil }
     isStopping = true
-    drainTask?.cancel()
-    drainTask = nil
-
     var outputStopError: String?
     do {
       try output?.stop()
@@ -590,27 +464,13 @@ public actor AudioPlayer {
       outputStopError = error.localizedDescription
     }
 
-    let taskToCancel = decoderTask
-    taskToCancel?.cancel()
-    if let taskToCancel {
-      await taskToCancel.value
-    }
-    guard playbackGeneration == generation else { return outputStopError }
-
-    decoderTask = nil
     output = nil
-    ring?.reset()
-    ring = nil
     playlist.resetPlan()
     segments.removeAll(keepingCapacity: true)
     currentIndex = nil
     currentPosition = 0
     isPlaying = false
     isPaused = false
-    decoderFinished = true
-    activeSampleRate = nil
-    activeChannels = nil
-    activeChannelLabels = nil
     pendingFormatChangeTrackIndex = nil
     if clearError { lastError = outputStopError }
     else if let outputStopError { lastError = outputStopError }
