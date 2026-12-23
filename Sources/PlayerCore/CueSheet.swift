@@ -5,6 +5,7 @@ public struct CueTrack: Sendable, Equatable {
   public let url: URL
   public let title: String?
   public let performer: String?
+  public let album: String?
   public let startSeconds: TimeInterval
   public let endSeconds: TimeInterval?
 }
@@ -46,6 +47,7 @@ public enum CueSheet {
     var entries: [Entry] = []
     var currentFile: URL?
     var albumPerformer: String?
+    var albumTitle: String?
     var currentEntryIndex: Int?
 
     for (offset, rawLine) in text.split(whereSeparator: \.isNewline).enumerated() {
@@ -85,6 +87,8 @@ public enum CueSheet {
         guard let value = arguments.first else { continue }
         if let index = currentEntryIndex {
           entries[index].title = value
+        } else {
+          albumTitle = value
         }
       case "PERFORMER":
         guard let value = arguments.first else { continue }
@@ -119,6 +123,7 @@ public enum CueSheet {
         url: entry.url,
         title: entry.title,
         performer: entry.performer,
+        album: albumTitle,
         startSeconds: startSeconds,
         endSeconds: nextStart(after: index, in: entries)
       ))

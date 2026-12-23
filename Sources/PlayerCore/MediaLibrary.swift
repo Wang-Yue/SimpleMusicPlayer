@@ -40,24 +40,24 @@ public enum MediaLibrary {
 
     var cueTracks: [CueTrack] = []
     var cueSources = Set<URL>()
+    var warnings: [String] = []
     for cueURL in cueURLs {
       do {
-        let text = try String(contentsOf: cueURL, encoding: .utf8)
+        let text = try readCueText(at: cueURL)
         let parsed = try CueSheet.parse(text, cueURL: cueURL)
         cueTracks.append(contentsOf: parsed)
         cueSources.formUnion(parsed.map(\.url))
       } catch {
-        throw MediaLibraryError.unreadableCue(cueURL, error)
+        warnings.append("Skipping CUE \(cueURL.lastPathComponent): \(error.localizedDescription)")
       }
     }
 
     let candidates = Set(mediaURLs).union(cueSources).sorted { $0.path < $1.path }
     var metadataByURL: [URL: AudioFileMetadata] = [:]
-    var warnings: [String] = []
     for url in candidates {
       guard AudioToolboxDecoder.supports(url) else {
         if cueSources.contains(url) {
-          throw MediaLibraryError.missingCueAudio(url)
+          warnings.append("CUE references unsupported audio: \(url.lastPathComponent)")
         }
         continue
       }
@@ -66,9 +66,6 @@ public enum MediaLibrary {
           try AudioToolboxDecoder.metadata(for: url)
         }.value
       } catch {
-        if cueSources.contains(url) {
-          throw MediaLibraryError.unreadableCueAudio(url, error)
-        }
         warnings.append("Skipping \(url.path): \(error.localizedDescription)")
       }
     }
@@ -76,7 +73,8 @@ public enum MediaLibrary {
     var tracks: [AudioTrack] = []
     for cueTrack in cueTracks {
       guard let metadata = metadataByURL[cueTrack.url] else {
-        throw MediaLibraryError.missingCueAudio(cueTrack.url)
+        warnings.append("CUE track \(cueTrack.number) references missing audio: \(cueTrack.url.lastPathComponent)")
+        continue
       }
       let end = min(cueTrack.endSeconds ?? metadata.duration, metadata.duration)
       guard cueTrack.startSeconds.isFinite,
@@ -85,14 +83,15 @@ public enum MediaLibrary {
         cueTrack.startSeconds < end,
         cueTrack.startSeconds < metadata.duration
       else {
-        throw MediaLibraryError.invalidCueRange(cueTrack.url, cueTrack.number)
+        warnings.append("CUE track \(cueTrack.number) has an invalid range in \(cueTrack.url.lastPathComponent).")
+        continue
       }
       tracks.append(
         AudioTrack(
           url: cueTrack.url,
           title: cueTrack.title ?? "Track \(zeroPadded(cueTrack.number, width: 2))",
           artist: cueTrack.performer ?? metadata.artist,
-          album: metadata.album ?? cueTrack.url.deletingPathExtension().lastPathComponent,
+          album: cueTrack.album ?? metadata.album ?? cueTrack.url.deletingPathExtension().lastPathComponent,
           startTime: cueTrack.startSeconds,
           duration: end - cueTrack.startSeconds,
           sampleRate: metadata.sampleRate,
@@ -143,6 +142,29 @@ public enum MediaLibrary {
       }
     }
     return Array(Set(files)).sorted { $0.path < $1.path }
+  }
+
+  private static func readCueText(at url: URL) throws -> String {
+    let data = try Data(contentsOf: url)
+    let gb18030 = String.Encoding(
+      rawValue: CFStringConvertEncodingToNSStringEncoding(
+        CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+      )
+    )
+    let encodings: [String.Encoding] = [
+      .utf8,
+      .utf16,
+      .shiftJIS,
+      gb18030,
+      .windowsCP1252,
+      .isoLatin1,
+    ]
+    for encoding in encodings {
+      if let text = String(data: data, encoding: encoding) {
+        return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+      }
+    }
+    throw MediaLibraryError.unreadableCue(url, CocoaError(.fileReadInapplicableStringEncoding))
   }
 
   private static func zeroPadded(_ value: Int, width: Int) -> String {

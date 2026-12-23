@@ -23,6 +23,7 @@ import Testing
     #expect(tracks[0].url.path == "/music/disc one.flac")
     #expect(tracks[0].title == "First Song")
     #expect(tracks[0].performer == "The Example")
+    #expect(tracks[0].album == "An Album")
     #expect(tracks[0].startSeconds == 0)
     #expect(tracks[0].endSeconds == 192 + 37.0 / 75.0)
     #expect(tracks[1].endSeconds == nil)
