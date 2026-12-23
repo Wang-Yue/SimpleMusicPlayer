@@ -182,8 +182,13 @@ public actor AudioPlayer {
 
   public func togglePause() {
     guard isPlaying else { return }
-    isPaused.toggle()
-    output?.pause(isPaused)
+    let targetPaused = !isPaused
+    do {
+      try output?.pause(targetPaused)
+      isPaused = targetPaused
+    } catch {
+      lastError = error.localizedDescription
+    }
     notifyObservers()
   }
 

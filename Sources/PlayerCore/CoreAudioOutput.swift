@@ -25,7 +25,7 @@ final class CoreAudioOutputPlugin {
         try auAudioUnit.setDeviceID(device)
       }
       engine.attach(playerNode)
-      engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+      try engine.connectNode(playerNode, to: engine.mainMixerNode, format: format)
       engine.prepare()
     } catch {
       let setupError = error.localizedDescription
@@ -87,16 +87,16 @@ final class CoreAudioOutputPlugin {
     }
     isRunning = true
     if !paused {
-      playerNode.play()
+      try playerNode.playAudio()
     }
   }
 
-  func pause(_ paused: Bool) {
+  func pause(_ paused: Bool) throws {
     guard isRunning else { return }
     if paused {
       playerNode.pause()
     } else {
-      playerNode.play()
+      try playerNode.playAudio()
     }
   }
 
