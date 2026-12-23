@@ -5,7 +5,7 @@ import Foundation
 final class CoreAudioOutputPlugin {
   let info: CoreAudioOutputInfo
   let format: AVAudioFormat
-  private let engine = AVAudioEngine()
+  let engine = AVAudioEngine()
   private let playerNode = AVAudioPlayerNode()
   private let deviceHog: CoreAudioDeviceHog?
   private var isRunning = false
