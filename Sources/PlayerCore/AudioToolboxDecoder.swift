@@ -36,7 +36,7 @@ private final class AudioToolboxFileDecoder {
 
   private var file: ExtAudioFileRef?
 
-  init(url: URL) throws {
+  init(url: URL, outputSampleRate: Double? = nil) throws {
     self.url = url
     var openedFile: ExtAudioFileRef?
     let openStatus = unsafe ExtAudioFileOpenURL(url as CFURL, &openedFile)
@@ -84,8 +84,15 @@ private final class AudioToolboxFileDecoder {
         )
       }
 
+      let targetSampleRate = outputSampleRate ?? decodedSampleRate
+      guard targetSampleRate.isFinite, targetSampleRate > 0 else {
+        throw AudioToolboxFileDecoderError.unsupportedFormat(
+          "invalid output sampleRate=\(targetSampleRate)"
+        )
+      }
+
       var clientFormat = AudioStreamBasicDescription()
-      clientFormat.mSampleRate = format.mSampleRate
+      clientFormat.mSampleRate = targetSampleRate
       clientFormat.mFormatID = kAudioFormatLinearPCM
       clientFormat.mFormatFlags = kAudioFormatFlagsNativeFloatPacked
       clientFormat.mBytesPerPacket = UInt32(decodedChannels * MemoryLayout<Double>.size)
@@ -382,15 +389,21 @@ public enum AudioToolboxDecoder {
   public static func decode(
     _ track: AudioTrack,
     startingAt offset: TimeInterval,
+    outputSampleRate: Double? = nil,
     emit: (Span<Double>, Int) throws -> Void
   ) throws {
     guard offset.isFinite, offset >= 0, offset < track.duration else {
       throw AudioDecodingError.invalidTrackOffset(track.url, offset)
     }
 
+    let targetSampleRate = outputSampleRate ?? track.sampleRate
+    guard targetSampleRate.isFinite, targetSampleRate > 0 else {
+      throw AudioDecodingError.invalidMetadata(track.url)
+    }
+
     let decoder: AudioToolboxFileDecoder
     do {
-      decoder = try AudioToolboxFileDecoder(url: track.url)
+      decoder = try AudioToolboxFileDecoder(url: track.url, outputSampleRate: targetSampleRate)
     } catch {
       throw AudioDecodingError.openFailed(track.url, error.localizedDescription)
     }
@@ -413,7 +426,7 @@ public enum AudioToolboxDecoder {
       }
     }
 
-    var framesRemaining = Int(((track.duration - offset) * track.sampleRate).rounded())
+    var framesRemaining = Int(((track.duration - offset) * targetSampleRate).rounded())
     var samples = [Double](repeating: 0, count: readFrames * track.channels)
     while framesRemaining > 0 && !Task.isCancelled {
       let request = min(framesRemaining, readFrames)

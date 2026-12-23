@@ -183,6 +183,29 @@ import Testing
     #expect(decodedSampleCount == 480 * 6)
   }
 
+  @Test func resamplesWhenOutputSampleRateDiffers() throws {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("simple-music-player-\(UUID().uuidString).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try makeWaveFile(at: url)
+
+    let metadata = try AudioToolboxDecoder.metadata(for: url)
+    let track = AudioTrack(
+      url: url,
+      title: "Test tone",
+      duration: metadata.duration,
+      sampleRate: metadata.sampleRate,
+      channels: metadata.channels,
+      channelLabels: metadata.channelLabels
+    )
+    var decodedSampleCount = 0
+    try AudioToolboxDecoder.decode(track, startingAt: 0, outputSampleRate: 44_100) { _, sampleCount in
+      decodedSampleCount += sampleCount
+    }
+
+    #expect(decodedSampleCount == 441 * 2)
+  }
+
   private func makeWaveFile(at url: URL, channels: UInt16 = 2) throws {
     let sampleRate: UInt32 = 48_000
     let sampleCount: UInt32 = 480

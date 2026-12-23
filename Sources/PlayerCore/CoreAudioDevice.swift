@@ -24,7 +24,6 @@ public enum CoreAudioOutputError: Error, LocalizedError {
   case propertyReadFailed(String, OSStatus)
   case outputUnitFailed(String, OSStatus)
   case outputDeviceUnavailable(UInt32)
-  case unsupportedSampleRate(UInt32, Double)
   case sampleRateChangeTimedOut(UInt32, Double)
   case deviceAlreadyHogged(UInt32, Int32)
   case deviceHogFailed(String, OSStatus)
@@ -47,8 +46,6 @@ public enum CoreAudioOutputError: Error, LocalizedError {
       "Core Audio \(operation) failed (status \(status))."
     case .outputDeviceUnavailable(let id):
       "Core Audio output device \(id) is no longer available."
-    case .unsupportedSampleRate(let id, let sampleRate):
-      "Core Audio output device \(id) does not support \(sampleRate) Hz."
     case .sampleRateChangeTimedOut(let id, let sampleRate):
       "Core Audio output device \(id) did not switch to \(sampleRate) Hz."
     case .deviceAlreadyHogged(let id, let processID):
@@ -322,28 +319,35 @@ enum CoreAudioProperties {
     }
   }
 
-  static func setSampleRateIfNeeded(_ sampleRate: Double, on device: AudioDeviceID) throws {
+  /// Switches the device to `desiredSampleRate` when supported; otherwise returns the device's
+  /// active sample rate so the decoder can resample.
+  static func resolveSampleRate(_ desiredSampleRate: Double, on device: AudioDeviceID) throws -> Double {
     let currentSampleRate = try read(
       device,
       address(kAudioDevicePropertyNominalSampleRate),
       initial: Float64(0)
     )
-    guard abs(currentSampleRate - sampleRate) > 0.01 else { return }
-    guard try supportsSampleRate(sampleRate, on: device) else {
-      throw CoreAudioOutputError.unsupportedSampleRate(device, sampleRate)
+    guard currentSampleRate.isFinite, currentSampleRate > 0 else {
+      throw CoreAudioOutputError.invalidSampleRate(currentSampleRate)
+    }
+    guard abs(currentSampleRate - desiredSampleRate) > 0.01 else {
+      return currentSampleRate
+    }
+    guard try supportsSampleRate(desiredSampleRate, on: device) else {
+      return currentSampleRate
     }
 
-    try setSampleRate(sampleRate, on: device)
+    try setSampleRate(desiredSampleRate, on: device)
     for _ in 0..<200 {
       let actual = try read(
         device,
         address(kAudioDevicePropertyNominalSampleRate),
         initial: Float64(0)
       )
-      if abs(actual - sampleRate) < 0.01 { return }
+      if abs(actual - desiredSampleRate) < 0.01 { return desiredSampleRate }
       Thread.sleep(forTimeInterval: 0.01)
     }
-    throw CoreAudioOutputError.sampleRateChangeTimedOut(device, sampleRate)
+    throw CoreAudioOutputError.sampleRateChangeTimedOut(device, desiredSampleRate)
   }
 
   static func hogOwner(for device: AudioDeviceID) throws -> pid_t {

@@ -383,17 +383,19 @@ final class CoreAudioOutputPlugin {
       ? deviceChannelLabels
       : nil
     let hog = try hogDevice ? CoreAudioDeviceHog(device: device) : nil
-    let playbackInfo = CoreAudioOutputInfo(
-      deviceID: deviceInfo.deviceID,
-      deviceName: deviceInfo.deviceName,
-      sampleRate: sampleRate,
-      channels: deviceInfo.channels,
-      bufferFrames: deviceInfo.bufferFrames
-    )
     let state = PlaybackRenderState(ring: ring)
+    let activeSampleRate: Double
     let unit: CoreAudioOutputUnit
+    let playbackInfo: CoreAudioOutputInfo
     do {
-      try CoreAudioProperties.setSampleRateIfNeeded(sampleRate, on: device)
+      activeSampleRate = try CoreAudioProperties.resolveSampleRate(sampleRate, on: device)
+      playbackInfo = CoreAudioOutputInfo(
+        deviceID: deviceInfo.deviceID,
+        deviceName: deviceInfo.deviceName,
+        sampleRate: activeSampleRate,
+        channels: deviceInfo.channels,
+        bufferFrames: deviceInfo.bufferFrames
+      )
       unit = try CoreAudioOutputUnit(
         device: device,
         info: playbackInfo,
