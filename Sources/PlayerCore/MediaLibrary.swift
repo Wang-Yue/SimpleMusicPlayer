@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 public struct LibraryScanResult: Sendable {
@@ -8,6 +9,7 @@ public struct LibraryScanResult: Sendable {
 public enum MediaLibraryError: Error, LocalizedError {
   case cannotInspectPath(URL, Error)
   case unreadableCue(URL, Error)
+  case invalidMetadata(URL)
 
   public var errorDescription: String? {
     switch self {
@@ -15,11 +17,71 @@ public enum MediaLibraryError: Error, LocalizedError {
       "Cannot inspect \(url.path): \(error.localizedDescription)"
     case .unreadableCue(let url, let error):
       "Cannot read CUE sheet \(url.path): \(error.localizedDescription)"
+    case .invalidMetadata(let url):
+      "Could not read valid audio metadata for \(url.lastPathComponent)."
     }
   }
 }
 
 public enum MediaLibrary {
+  struct AudioMetadata: Sendable {
+    let title: String?
+    let artist: String?
+    let album: String?
+    let duration: TimeInterval
+    let sampleRate: Double
+    let channels: Int
+  }
+
+  public static let supportedExtensions: Set<String> = [
+    "3g2", "3gp", "3gp2", "3gpp", "aac", "ac3", "adts", "aif", "aiff",
+    "aifc", "amr", "au", "awb", "caf", "caff", "ec3", "eac3", "fla",
+    "flac", "latm", "loas", "m1a", "m2a", "m4a", "m4b", "m4p", "m4r",
+    "mp1", "mp2", "mp3", "mp4", "mpa", "mpeg", "oga", "ogg", "opus",
+    "sd2", "snd", "wav", "wave", "xhe",
+  ]
+
+  public static func supports(_ url: URL) -> Bool {
+    supportedExtensions.contains(url.pathExtension.lowercased())
+  }
+
+  static func metadata(for url: URL) async throws -> AudioMetadata {
+    let file = try AVAudioFile(forReading: url)
+    let format = file.fileFormat
+    let sampleRate = format.sampleRate
+    let channels = Int(format.channelCount)
+    let frames = file.length
+    guard sampleRate.isFinite, sampleRate > 0, channels > 0, frames > 0 else {
+      throw MediaLibraryError.invalidMetadata(url)
+    }
+    let duration = Double(frames) / sampleRate
+
+    let asset = AVURLAsset(url: url)
+    let commonMetadata = (try? await asset.load(.commonMetadata)) ?? []
+    let title = await stringTag(.commonIdentifierTitle, in: commonMetadata)
+    let artist = await stringTag(.commonIdentifierArtist, in: commonMetadata)
+    let album = await stringTag(.commonIdentifierAlbumName, in: commonMetadata)
+
+    return AudioMetadata(
+      title: title,
+      artist: artist,
+      album: album,
+      duration: duration,
+      sampleRate: sampleRate,
+      channels: channels
+    )
+  }
+
+  private static func stringTag(
+    _ identifier: AVMetadataIdentifier,
+    in items: [AVMetadataItem]
+  ) async -> String? {
+    guard let item = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier).first else {
+      return nil
+    }
+    return try? await item.load(.stringValue)
+  }
+
   public static func scan(
     paths: [URL]
   ) async throws -> LibraryScanResult {
@@ -27,7 +89,7 @@ public enum MediaLibrary {
       try collectFiles(paths)
     }.value
     let cueURLs = files.filter { $0.pathExtension.lowercased() == "cue" }
-    let mediaURLs = files.filter(AudioToolboxDecoder.supports)
+    let mediaURLs = files.filter(supports)
 
     var cueTracks: [CueTrack] = []
     var cueSources = Set<URL>()
@@ -44,18 +106,16 @@ public enum MediaLibrary {
     }
 
     let candidates = Set(mediaURLs).union(cueSources).sorted { $0.path < $1.path }
-    var metadataByURL: [URL: AudioFileMetadata] = [:]
+    var metadataByURL: [URL: AudioMetadata] = [:]
     for url in candidates {
-      guard AudioToolboxDecoder.supports(url) else {
+      guard supports(url) else {
         if cueSources.contains(url) {
           warnings.append("CUE references unsupported audio: \(url.lastPathComponent)")
         }
         continue
       }
       do {
-        metadataByURL[url] = try await Task.detached {
-          try AudioToolboxDecoder.metadata(for: url)
-        }.value
+        metadataByURL[url] = try await metadata(for: url)
       } catch {
         warnings.append("Skipping \(url.path): \(error.localizedDescription)")
       }

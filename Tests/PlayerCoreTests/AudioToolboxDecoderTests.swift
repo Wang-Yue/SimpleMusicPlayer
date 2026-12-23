@@ -1,198 +1,80 @@
 import Foundation
-import PlayerCore
+@testable import PlayerCore
 import Testing
 
-@Suite struct AudioToolboxDecoderTests {
-  @Test func decodesGeneratedWaveFile() throws {
+@Suite struct AudioMetadataTests {
+  @Test func readsWaveMetadata() async throws {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("simple-music-player-\(UUID().uuidString).wav")
     defer { try? FileManager.default.removeItem(at: url) }
-    try makeWaveFile(at: url)
+    try makeWaveFile(at: url, channels: 2)
 
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Test tone",
-      duration: metadata.duration,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var samples: [Float] = []
-    try AudioToolboxDecoder.decode(track, startingAt: 0) { chunk, sampleCount in
-      samples.append(contentsOf: copySamples(chunk, count: sampleCount))
-    }
-
+    let metadata = try await MediaLibrary.metadata(for: url)
     #expect(abs(metadata.duration - 0.01) < 0.001)
     #expect(metadata.sampleRate == 48_000)
     #expect(metadata.channels == 2)
-    #expect(samples.count == 480 * 2)
-    #expect(samples.contains { abs($0) > 0.01 })
   }
 
-  @Test func seeksAccuratelyWithinWaveFile() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent("simple-music-player-\(UUID().uuidString).wav")
-    defer { try? FileManager.default.removeItem(at: url) }
-    try makeWaveFile(at: url)
-
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Test tone",
-      startTime: 0.003,
-      duration: 0.007,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var samples: [Float] = []
-    try AudioToolboxDecoder.decode(track, startingAt: 0.002) { chunk, sampleCount in
-      samples.append(contentsOf: copySamples(chunk, count: sampleCount))
-    }
-
-    #expect(abs(metadata.duration - 0.01) < 0.001)
-    #expect(samples.count == 240 * 2)
-    #expect(samples.first.map { abs($0) > 0.2 } ?? false)
-  }
-
-  @Test func decodesFLAC() throws {
+  @Test func readsFLACMetadata() async throws {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("simple-music-player-\(UUID().uuidString).flac")
     defer { try? FileManager.default.removeItem(at: url) }
     try AudioToolboxTestFixtures.writeFLAC(to: url, channels: 2)
 
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Test tone",
-      duration: metadata.duration,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var samples: [Float] = []
-    try AudioToolboxDecoder.decode(track, startingAt: 0) { chunk, sampleCount in
-      samples.append(contentsOf: copySamples(chunk, count: sampleCount))
-    }
-
+    let metadata = try await MediaLibrary.metadata(for: url)
     #expect(abs(metadata.duration - 0.1) < 0.001)
     #expect(metadata.sampleRate == 48_000)
     #expect(metadata.channels == 2)
-    #expect(samples.count == 4_800 * 2)
-    #expect(samples.contains { abs($0) > 0.01 })
   }
 
-  @Test func seeksAccuratelyWithinFLAC() throws {
-    let url = FileManager.default.temporaryDirectory
+  @Test func readsMonoAndSurroundChannelCounts() async throws {
+    let monoURL = FileManager.default.temporaryDirectory
       .appendingPathComponent("simple-music-player-\(UUID().uuidString).flac")
-    defer { try? FileManager.default.removeItem(at: url) }
-    try AudioToolboxTestFixtures.writeFLAC(to: url, channels: 2)
-
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Test tone",
-      startTime: 0.003,
-      duration: 0.007,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var samples: [Float] = []
-    try AudioToolboxDecoder.decode(track, startingAt: 0.002) { chunk, sampleCount in
-      samples.append(contentsOf: copySamples(chunk, count: sampleCount))
-    }
-
-    #expect(samples.count == 240 * 2)
-    #expect(samples.first.map { abs($0) > 0.05 } ?? false)
-  }
-
-  @Test func decodesMonoFLACWithoutExpandingChannels() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent("simple-music-player-\(UUID().uuidString).flac")
-    defer { try? FileManager.default.removeItem(at: url) }
-    try AudioToolboxTestFixtures.writeFLAC(to: url, channels: 1)
-
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Mono tone",
-      duration: metadata.duration,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var decodedSampleCount = 0
-    try AudioToolboxDecoder.decode(track, startingAt: 0) { _, sampleCount in
-      decodedSampleCount += sampleCount
-    }
-
-    #expect(metadata.channels == 1)
-    #expect(decodedSampleCount == 4_800)
-  }
-
-  @Test func decodesMonoWithoutExpandingChannels() throws {
-    let url = FileManager.default.temporaryDirectory
+    let surroundURL = FileManager.default.temporaryDirectory
       .appendingPathComponent("simple-music-player-\(UUID().uuidString).wav")
-    defer { try? FileManager.default.removeItem(at: url) }
-    try makeWaveFile(at: url, channels: 1)
-
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Mono tone",
-      duration: metadata.duration,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var decodedSampleCount = 0
-    try AudioToolboxDecoder.decode(track, startingAt: 0) { _, sampleCount in
-      decodedSampleCount += sampleCount
+    defer {
+      try? FileManager.default.removeItem(at: monoURL)
+      try? FileManager.default.removeItem(at: surroundURL)
     }
+    try AudioToolboxTestFixtures.writeFLAC(to: monoURL, channels: 1)
+    try makeWaveFile(at: surroundURL, channels: 6)
 
-    #expect(metadata.channels == 1)
-    #expect(decodedSampleCount == 480)
+    let mono = try await MediaLibrary.metadata(for: monoURL)
+    let surround = try await MediaLibrary.metadata(for: surroundURL)
+    #expect(mono.channels == 1)
+    #expect(surround.channels == 6)
   }
 
-  @Test func preservesSurroundChannelLabelsAndSamples() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent("simple-music-player-\(UUID().uuidString).wav")
-    defer { try? FileManager.default.removeItem(at: url) }
-    try makeWaveFile(at: url, channels: 6)
+  @Test func scansCueSheetWithFLACAudio() async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("simple-music-player-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
 
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Surround tone",
-      duration: metadata.duration,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var decodedSampleCount = 0
-    try AudioToolboxDecoder.decode(track, startingAt: 0) { _, sampleCount in
-      decodedSampleCount += sampleCount
-    }
+    let flacURL = dir.appendingPathComponent("disc.flac")
+    try AudioToolboxTestFixtures.writeFLAC(to: flacURL, channels: 2)
+    let cueURL = dir.appendingPathComponent("disc.cue")
+    let cueText = """
+      PERFORMER "Artist"
+      TITLE "Album"
+      FILE "disc.flac" WAVE
+        TRACK 01 AUDIO
+          TITLE "Track One"
+          INDEX 01 00:00:00
+        TRACK 02 AUDIO
+          TITLE "Track Two"
+          INDEX 01 00:00:03
+      """
+    try cueText.write(to: cueURL, atomically: true, encoding: .utf8)
 
-    #expect(metadata.channels == 6)
-    #expect(decodedSampleCount == 480 * 6)
-  }
-
-  @Test func resamplesWhenOutputSampleRateDiffers() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent("simple-music-player-\(UUID().uuidString).wav")
-    defer { try? FileManager.default.removeItem(at: url) }
-    try makeWaveFile(at: url)
-
-    let metadata = try AudioToolboxDecoder.metadata(for: url)
-    let track = AudioTrack(
-      url: url,
-      title: "Test tone",
-      duration: metadata.duration,
-      sampleRate: metadata.sampleRate,
-      channels: metadata.channels
-    )
-    var decodedSampleCount = 0
-    try AudioToolboxDecoder.decode(track, startingAt: 0, outputSampleRate: 44_100) { _, sampleCount in
-      decodedSampleCount += sampleCount
-    }
-
-    #expect(decodedSampleCount == 441 * 2)
+    let result = try await MediaLibrary.scan(paths: [dir])
+    #expect(result.warnings.isEmpty)
+    #expect(result.tracks.count == 2)
+    #expect(result.tracks[0].title == "Track One")
+    #expect(result.tracks[0].album == "Album")
+    #expect(result.tracks[0].artist == "Artist")
+    #expect(abs(result.tracks[0].duration - 0.04) < 0.001)
+    #expect(abs(result.tracks[1].duration - 0.06) < 0.001)
   }
 
   private func makeWaveFile(at url: URL, channels: UInt16 = 2) throws {
@@ -232,16 +114,6 @@ import Testing
     }
     try data.write(to: url)
   }
-}
-
-private func copySamples(_ samples: Span<Float>, count: Int) -> [Float] {
-  precondition(count >= 0 && count <= samples.count)
-  var copy: [Float] = []
-  copy.reserveCapacity(count)
-  for index in 0..<count {
-    copy.append(samples[index])
-  }
-  return copy
 }
 
 private extension Data {

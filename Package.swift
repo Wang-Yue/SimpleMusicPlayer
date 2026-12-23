@@ -14,7 +14,7 @@ let package = Package(
     .target(
       name: "PlayerCore",
       swiftSettings: strictSettings,
-      linkerSettings: [.linkedFramework("AudioToolbox"), .linkedFramework("CoreAudio")]
+      linkerSettings: [.linkedFramework("AVFoundation"), .linkedFramework("CoreAudio")]
     ),
     .executableTarget(
       name: "SimpleMusicPlayer",
