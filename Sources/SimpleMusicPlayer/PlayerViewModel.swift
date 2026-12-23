@@ -206,7 +206,7 @@ final class PlayerViewModel {
     positionTask = Task { [weak self] in
       while !Task.isCancelled {
         do {
-          try await Task.sleep(for: .milliseconds(500))
+          try await Task.sleep(for: .milliseconds(1000))
         } catch {
           break
         }
